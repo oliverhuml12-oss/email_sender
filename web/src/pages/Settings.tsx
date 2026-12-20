@@ -155,7 +155,7 @@ export default function SettingsPage() {
 
       <section className="card">
         <h2>Sending rules</h2>
-        <p className="muted small">The daily check (06:00) sets each mailbox's limit from the warm-up ramp, then slows down or pauses it based on the last 7 days.</p>
+        <p className="muted small">The daily check (06:00) sets each mailbox's limit from the warm-up ramp, then slows down or pauses it based on the last 7 days. The bounce rate counts dead addresses, blocks and unknown bounces, but not "server problem" bounces, which are the recipient's fault. A paused mailbox stays paused until you resume it.</p>
         <div className="form-grid">
           <Field label="Warm-up ramp (emails/day per week)" hint="Week 1, week 2, … After the last week the maximum applies.">
             <input value={settings.warmup_schedule.join(", ")} onChange={(e) => set("warmup_schedule", e.target.value.split(/[,\s]+/).map(Number).filter((n) => n > 0))} />
@@ -165,6 +165,7 @@ export default function SettingsPage() {
           <Field label="Gap between emails: max (minutes)"><input type="number" min={0.5} step={0.5} value={settings.max_gap_seconds / 60} onChange={(e) => set("max_gap_seconds", Math.round(Number(e.target.value) * 60))} /></Field>
           <Field label="Slow down at bounce rate (%)" hint="Halves the next day's limit."><input type="number" min={0} step={0.5} value={settings.bounce_slow_pct} onChange={(e) => set("bounce_slow_pct", Number(e.target.value))} /></Field>
           <Field label="Pause above bounce rate (%)" hint="Pauses the mailbox and emails you."><input type="number" min={0} step={0.5} value={settings.bounce_pause_pct} onChange={(e) => set("bounce_pause_pct", Number(e.target.value))} /></Field>
+          <Field label="Pause after this many spam blocks in 7 days" hint="Rejections that mention spam, reputation or a blocklist. Counted at any bounce rate."><input type="number" min={1} value={settings.spam_block_pause_after} onChange={(e) => set("spam_block_pause_after", Math.max(1, Number(e.target.value)))} /></Field>
           <Field label="Slow down when reply rate falls below" hint="Share of the 4-week average, e.g. 0.5 = half."><input type="number" min={0} max={1} step={0.05} value={settings.reply_drop_ratio} onChange={(e) => set("reply_drop_ratio", Number(e.target.value))} /></Field>
           <Field label="Pause after this many emails with no reply"><input type="number" min={10} value={settings.zero_reply_pause_after} onChange={(e) => set("zero_reply_pause_after", Number(e.target.value))} /></Field>
           <Field label="Minimum emails before rules apply" hint="Avoids reacting to tiny samples."><input type="number" min={1} value={settings.min_sample_for_rules} onChange={(e) => set("min_sample_for_rules", Number(e.target.value))} /></Field>

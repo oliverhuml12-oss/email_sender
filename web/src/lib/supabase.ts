@@ -121,6 +121,7 @@ export type Settings = {
   bounce_pause_pct: number;
   reply_drop_ratio: number;
   zero_reply_pause_after: number;
+  spam_block_pause_after: number;
   footer_html: string;
   footer_text: string;
 };

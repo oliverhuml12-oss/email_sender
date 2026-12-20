@@ -5,6 +5,8 @@ const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 const enc = new TextEncoder();
 
 export class GmailAuthError extends Error {}
+/** The campaign's From alias is no longer available on the mailbox. */
+export class SendAsError extends Error {}
 
 export async function exchangeRefreshToken(refreshToken: string) {
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -181,6 +183,40 @@ export async function getMessageMeta(token: string, id: string): Promise<Message
   const headers: Record<string, string> = {};
   for (const h of body.payload?.headers ?? []) headers[h.name.toLowerCase()] = h.value;
   return { id: body.id, threadId: body.threadId, internalDate: body.internalDate, snippet: body.snippet ?? "", headers };
+}
+
+export type SendAsAlias = { email: string; name: string | null };
+
+/** Verified "Send mail as" addresses of the mailbox, other than its own address. */
+export async function listSendAs(token: string): Promise<SendAsAlias[]> {
+  const body = await gmailFetch(token, "/settings/sendAs");
+  return ((body.sendAs ?? []) as { sendAsEmail: string; displayName?: string; isPrimary?: boolean; verificationStatus?: string }[])
+    .filter((a) => !a.isPrimary && a.verificationStatus === "accepted")
+    .map((a) => ({ email: a.sendAsEmail.toLowerCase(), name: a.displayName || null }));
+}
+
+/** Re-reads the mailbox's aliases from Gmail and stores them on the mailbox. */
+export async function refreshSendAs(db: SupabaseClient, mailboxId: string, token?: string): Promise<SendAsAlias[]> {
+  const aliases = await listSendAs(token ?? await accessToken(db, mailboxId));
+  await db.from("mailboxes").update({ send_as: aliases }).eq("id", mailboxId);
+  return aliases;
+}
+
+/** Works out the From address: the mailbox itself, or one of its verified aliases. */
+export async function resolveFrom(
+  db: SupabaseClient,
+  mailbox: { id: string; email: string; display_name: string | null; send_as?: SendAsAlias[] | null },
+  fromEmail: string | null | undefined,
+  token: string,
+): Promise<{ fromEmail: string; fromName: string | null }> {
+  const want = fromEmail?.trim().toLowerCase();
+  if (!want || want === mailbox.email.toLowerCase()) return { fromEmail: mailbox.email, fromName: mailbox.display_name };
+  let alias = (mailbox.send_as ?? []).find((a) => a.email === want);
+  if (!alias) alias = (await refreshSendAs(db, mailbox.id, token)).find((a) => a.email === want);
+  if (!alias) {
+    throw new SendAsError(`${want} is not a verified "Send mail as" address of ${mailbox.email} in Gmail any more.`);
+  }
+  return { fromEmail: alias.email, fromName: alias.name ?? mailbox.display_name };
 }
 
 export async function getProfile(token: string) {

@@ -3,7 +3,7 @@ import { Empty, Field, Modal, PageHeader, useToast } from "../components/ui";
 import { dateTime, isEmail } from "../lib/format";
 import { renderEmail } from "../lib/render";
 import { STARTERS, VARIABLES } from "../lib/starters";
-import { callFunction, supabase, type Mailbox, type Settings, type Template } from "../lib/supabase";
+import { callFunction, fromOptions, supabase, type Mailbox, type Settings, type Template } from "../lib/supabase";
 
 type Draft = Pick<Template, "name" | "subject" | "html" | "text_body"> & { id?: string };
 
@@ -193,13 +193,15 @@ export default function Templates({ userEmail }: { userEmail: string }) {
 function TestModal({ draft, mailboxes, defaultTo, onClose }: { draft: Draft; mailboxes: Mailbox[]; defaultTo: string; onClose: () => void }) {
   const toast = useToast();
   const [to, setTo] = useState(defaultTo);
-  const [mailboxId, setMailboxId] = useState(mailboxes[0]?.id ?? "");
+  const senders = fromOptions(mailboxes);
+  const [sender, setSender] = useState(senders[0]?.value ?? "");
+  const chosen = senders.find((o) => o.value === sender);
   const [busy, setBusy] = useState(false);
 
   async function send() {
     setBusy(true);
     try {
-      await callFunction("send-test", { mailbox_id: mailboxId, to, subject: draft.subject, html: draft.html, text_body: draft.text_body || null });
+      await callFunction("send-test", { mailbox_id: chosen?.mailbox_id, from_email: chosen?.from_email, to, subject: draft.subject, html: draft.html, text_body: draft.text_body || null });
       toast(`Test sent to ${to}.`);
       onClose();
     } catch (e) {
@@ -215,8 +217,8 @@ function TestModal({ draft, mailboxes, defaultTo, onClose }: { draft: Draft; mai
       ) : (
         <>
           <Field label="From">
-            <select value={mailboxId} onChange={(e) => setMailboxId(e.target.value)}>
-              {mailboxes.map((m) => <option key={m.id} value={m.id}>{m.email}</option>)}
+            <select value={sender} onChange={(e) => setSender(e.target.value)}>
+              {senders.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </Field>
           <Field label="To" hint="Sends the current editor content, filled with the sample contact. Subject starts with [TEST].">
@@ -227,7 +229,7 @@ function TestModal({ draft, mailboxes, defaultTo, onClose }: { draft: Draft; mai
       )}
       <div className="modal-actions">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" disabled={busy || !mailboxId || !isEmail(to)} onClick={send}>{busy ? "Sending…" : "Send test"}</button>
+        <button className="btn btn-primary" disabled={busy || !chosen || !isEmail(to)} onClick={send}>{busy ? "Sending…" : "Send test"}</button>
       </div>
     </Modal>
   );

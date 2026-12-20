@@ -1,7 +1,7 @@
 // Connects a Google Workspace mailbox.
 //   POST {return_to}          (admin JWT) -> { url } to Google's consent screen
 //   GET  ?code=..&state=..    Google redirects here; stores tokens and sends the user back to the app
-import { getProfile } from "../lib/gmail.ts";
+import { getProfile, refreshSendAs } from "../lib/gmail.ts";
 import { adminClient, adminUserId, corsHeaders, errorMessage, FUNCTIONS_URL, json, sign, verify } from "../lib/util.ts";
 
 const REDIRECT_URI = `${FUNCTIONS_URL}/google-oauth`;
@@ -108,6 +108,7 @@ export default async function handler(req: Request): Promise<Response> {
       updated_at: new Date().toISOString(),
     });
     if (credErr) throw credErr;
+    await refreshSendAs(db, mailboxId!, tokens.access_token).catch((e) => console.error("send-as refresh", e));
     // Requeue emails that were waiting while the mailbox was disconnected.
     await db.from("sends").update({ error: null }).eq("mailbox_id", mailboxId).eq("status", "queued");
     return back(state.r, { gmail: "connected", email });

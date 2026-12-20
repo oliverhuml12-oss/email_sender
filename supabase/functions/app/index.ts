@@ -3,9 +3,11 @@
 //   /app/track/o|c|u/...                                                  public tracking + unsubscribe
 //   /app/google-oauth                                                     connect a Gmail mailbox (admin)
 //   /app/send-test                                                        send a test email (admin)
+//   /app/send-as                                                          refresh a mailbox's Gmail aliases (admin)
 import dailyHealth from "./handlers/daily-health.ts";
 import googleOauth from "./handlers/google-oauth.ts";
 import inboxSync from "./handlers/inbox-sync.ts";
+import sendAs from "./handlers/send-as.ts";
 import sendTest from "./handlers/send-test.ts";
 import sendTick from "./handlers/send-tick.ts";
 import track from "./handlers/track.ts";
@@ -17,6 +19,7 @@ const routes: Record<string, (req: Request) => Promise<Response>> = {
   "jobs/daily-health": dailyHealth,
   "google-oauth": googleOauth,
   "send-test": sendTest,
+  "send-as": sendAs,
   track,
 };
 

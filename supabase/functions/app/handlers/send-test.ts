@@ -1,7 +1,7 @@
 // Sends a test of a template to any address, from a connected mailbox. Admin only.
-// POST { template_id?, subject?, html?, text_body?, mailbox_id, to, contact? }
+// POST { template_id?, subject?, html?, text_body?, mailbox_id, from_email?, to, contact? }
 import { loadSettings } from "../lib/deliver.ts";
-import { accessToken, sendEmail } from "../lib/gmail.ts";
+import { accessToken, resolveFrom, sendEmail } from "../lib/gmail.ts";
 import { renderEmail } from "../lib/render.ts";
 import { adminClient, adminUserId, corsHeaders, errorMessage, json } from "../lib/util.ts";
 
@@ -22,7 +22,7 @@ export default async function handler(req: Request): Promise<Response> {
       if (error) throw error;
       tpl = { subject: tpl.subject ?? data.subject, html: tpl.html ?? data.html, text_body: tpl.text_body ?? data.text_body };
     }
-    const { data: mb, error: mbErr } = await db.from("mailboxes").select("id, email, display_name, status")
+    const { data: mb, error: mbErr } = await db.from("mailboxes").select("id, email, display_name, status, send_as")
       .eq("id", body.mailbox_id).single();
     if (mbErr || !mb) return json({ error: "Pick a connected mailbox" }, 400);
     if (mb.status === "disconnected") return json({ error: "That mailbox is disconnected. Reconnect it in Settings." }, 400);
@@ -35,9 +35,9 @@ export default async function handler(req: Request): Promise<Response> {
       { unsubscribeUrl: unsub },
     );
     const token = await accessToken(db, mb.id);
+    const from = await resolveFrom(db, mb, body.from_email, token);
     const sent = await sendEmail(token, {
-      fromEmail: mb.email,
-      fromName: mb.display_name,
+      ...from,
       to,
       subject: `[TEST] ${r.subject}`,
       html: r.html,

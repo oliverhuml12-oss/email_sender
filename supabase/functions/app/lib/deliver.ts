@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import { accessToken, GmailAuthError, sendEmail } from "./gmail.ts";
+import { accessToken, GmailAuthError, resolveFrom, SendAsError, type SendAsAlias, sendEmail } from "./gmail.ts";
 import { renderEmail } from "./render.ts";
 import { errorMessage, FUNCTIONS_URL } from "./util.ts";
 
@@ -24,7 +24,7 @@ export function unsubscribeLinks(settings: Settings, sendId: string) {
 }
 
 type Send = { id: string; campaign_id: string; contact_id: string; mailbox_id: string };
-type Mailbox = { id: string; email: string; display_name: string | null };
+type Mailbox = { id: string; email: string; display_name: string | null; send_as?: SendAsAlias[] | null };
 
 /** Render and send one claimed row from `sends`. Never throws. */
 export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailbox, settings: Settings) {
@@ -54,9 +54,9 @@ export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailb
     );
 
     const token = await accessToken(db, mailbox.id);
+    const from = await resolveFrom(db, mailbox, campaign.from_email, token);
     const sent = await sendEmail(token, {
-      fromEmail: mailbox.email,
-      fromName: mailbox.display_name,
+      ...from,
       to: contact.email,
       subject: rendered.subject,
       html: rendered.html,
@@ -79,6 +79,12 @@ export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailb
     if (e instanceof GmailAuthError) {
       // Mailbox lost access: put the email back in the queue so it goes out after reconnecting.
       await db.from("sends").update({ status: "queued", claimed_at: null, error: errorMessage(e) }).eq("id", send.id);
+      return { send: send.id, result: "requeued", error: errorMessage(e) };
+    }
+    if (e instanceof SendAsError) {
+      // The From alias disappeared: keep the email queued and pause the campaign instead of failing every contact.
+      await db.from("sends").update({ status: "queued", claimed_at: null, error: errorMessage(e) }).eq("id", send.id);
+      await db.from("campaigns").update({ status: "paused" }).eq("id", send.campaign_id).eq("status", "active");
       return { send: send.id, result: "requeued", error: errorMessage(e) };
     }
     await db.from("sends").update({ status: "failed", error: errorMessage(e).slice(0, 500) }).eq("id", send.id);

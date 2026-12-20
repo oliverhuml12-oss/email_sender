@@ -140,7 +140,7 @@ export default function CampaignDetail() {
     <>
       <PageHeader
         title={c.name}
-        sub={<><StatusBadge status={c.status} /> {c.lists?.name} · {c.templates?.name} · from {c.mailboxes?.email} · {days} {c.send_start.slice(0, 5)}–{c.send_end.slice(0, 5)}</>}
+        sub={<><StatusBadge status={c.status} /> {c.lists?.name} · {c.templates?.name} · from {c.from_email ? `${c.from_email} (via ${c.mailboxes?.email})` : c.mailboxes?.email} · {days} {c.send_start.slice(0, 5)}–{c.send_end.slice(0, 5)}</>}
         actions={
           <>
             <Link to="/campaigns" className="btn">Back</Link>

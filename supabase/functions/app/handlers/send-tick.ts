@@ -8,7 +8,7 @@ export default async function handler(req: Request): Promise<Response> {
   const db = adminClient();
   try {
     const settings = await loadSettings(db);
-    const { data: mailboxes, error } = await db.from("mailboxes").select("id, email, display_name")
+    const { data: mailboxes, error } = await db.from("mailboxes").select("id, email, display_name, send_as")
       .eq("status", "active").lte("next_send_at", new Date().toISOString());
     if (error) throw error;
 

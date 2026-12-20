@@ -36,8 +36,20 @@ export type Mailbox = {
   next_send_at: string;
   last_health_check_at: string | null;
   last_inbox_sync_at: string | null;
+  send_as: SendAsAlias[];
   created_at: string;
 };
+
+/** A verified Gmail "Send mail as" address of a mailbox. */
+export type SendAsAlias = { email: string; name: string | null };
+
+/** Every address a campaign can send from: each mailbox's own address, then its aliases. */
+export function fromOptions(mailboxes: Mailbox[]) {
+  return mailboxes.flatMap((m) => [
+    { value: `${m.id}|`, mailbox_id: m.id, from_email: null as string | null, label: m.email },
+    ...(m.send_as ?? []).map((a) => ({ value: `${m.id}|${a.email}`, mailbox_id: m.id, from_email: a.email as string | null, label: `${a.email} (via ${m.email})` })),
+  ]);
+}
 
 export type Contact = {
   id: string;
@@ -68,6 +80,8 @@ export type Campaign = {
   list_id: string;
   template_id: string;
   mailbox_id: string;
+  /** Gmail alias to send from; null = the mailbox's own address. */
+  from_email: string | null;
   status: "draft" | "active" | "paused" | "completed";
   send_days: number[];
   send_start: string;

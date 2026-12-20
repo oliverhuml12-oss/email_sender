@@ -1,7 +1,7 @@
 // Called by pg_cron every 15 minutes. Finds replies, auto-replies and bounces to our emails.
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { suppressContact } from "../lib/deliver.ts";
-import { accessToken, getMessageMeta, listMessages, type MessageMeta } from "../lib/gmail.ts";
+import { accessToken, getMessageMeta, listMessages, type MessageMeta, refreshSendAs } from "../lib/gmail.ts";
 import { adminClient, errorMessage, isCronRequest, json } from "../lib/util.ts";
 
 const AUTO_SUBJECT =
@@ -120,6 +120,7 @@ export default async function handler(req: Request): Promise<Response> {
     try {
       const counts = await syncMailbox(db, mb);
       await db.from("mailboxes").update({ last_inbox_sync_at: new Date().toISOString() }).eq("id", mb.id);
+      await refreshSendAs(db, mb.id).catch((e) => console.error(mb.email, "send-as refresh", e));
       results.push({ mailbox: mb.email, ...counts });
     } catch (e) {
       console.error(mb.email, e);

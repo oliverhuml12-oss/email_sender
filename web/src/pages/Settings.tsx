@@ -13,6 +13,7 @@ export default function SettingsPage() {
   const [connecting, setConnecting] = useState(false);
   const [suppressed, setSuppressed] = useState<{ email: string; reason: string; created_at: string }[]>([]);
   const [suppressInput, setSuppressInput] = useState("");
+  const [refreshingAliases, setRefreshingAliases] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [m, s, sp] = await Promise.all([
@@ -52,6 +53,18 @@ export default function SettingsPage() {
     if (error) return toast(error.message, "bad");
     if (msg) toast(msg);
     load();
+  }
+
+  async function refreshAliases(mb: Mailbox) {
+    setRefreshingAliases(mb.id);
+    try {
+      const { aliases } = await callFunction<{ aliases: { email: string }[] }>("send-as", { mailbox_id: mb.id });
+      toast(aliases.length ? `Found ${aliases.length} "Send mail as" address(es).` : "No other verified addresses in this mailbox's Gmail.");
+      load();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+    setRefreshingAliases(null);
   }
 
   async function removeMailbox(mb: Mailbox) {
@@ -107,6 +120,12 @@ export default function SettingsPage() {
                 <div className="muted small">
                   Warm-up week {warmupWeek(mb.warmup_start_date)} · today's limit {mb.daily_limit_override ?? mb.current_daily_limit}/day ·
                   health check {mb.last_health_check_at ? dateTime(mb.last_health_check_at) : "not yet run"} · inbox checked {ago(mb.last_inbox_sync_at)}
+                </div>
+                <div className="muted small">
+                  Can also send as: {mb.send_as?.length ? mb.send_as.map((a) => a.email).join(", ") : "no other addresses"} ·{" "}
+                  <button className="btn-link" disabled={refreshingAliases === mb.id || mb.status === "disconnected"} onClick={() => refreshAliases(mb)}>
+                    {refreshingAliases === mb.id ? "checking…" : "check Gmail again"}
+                  </button>
                 </div>
               </div>
               <div className="row gap-s">

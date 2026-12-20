@@ -1,7 +1,7 @@
 import Papa from "papaparse";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Empty, Field, Modal, PageHeader, StatusBadge, useToast } from "../components/ui";
-import { date, isEmail, plural } from "../lib/format";
+import { BOUNCE_GROUPS, BOUNCE_LABEL, date, isEmail, plural } from "../lib/format";
 import { parseTyped } from "../lib/parseTyped";
 import { supabase, type Contact, type List } from "../lib/supabase";
 
@@ -29,7 +29,9 @@ export default function Contacts() {
     let query = listId
       ? supabase.from("contacts").select("*, list_contacts!inner(list_id)", { count: "exact" }).eq("list_contacts.list_id", listId)
       : supabase.from("contacts").select("*", { count: "exact" });
-    if (status) query = query.eq("status", status);
+    const group = BOUNCE_GROUPS.find((g) => `bounced:${g.key}` === status);
+    if (group) query = query.eq("status", "bounced").in("bounce_type", group.types);
+    else if (status) query = query.eq("status", status);
     if (q.trim()) {
       const s = q.trim().replace(/[%,()]/g, "");
       query = query.or(`email.ilike.%${s}%,first_name.ilike.%${s}%,last_name.ilike.%${s}%,company.ilike.%${s}%`);
@@ -81,6 +83,7 @@ export default function Contacts() {
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">Any status</option>
               {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              {BOUNCE_GROUPS.map((g) => <option key={g.key} value={`bounced:${g.key}`}>bounced: {g.label.toLowerCase()}</option>)}
             </select>
           </div>
           {rows.length === 0 ? (
@@ -99,7 +102,7 @@ export default function Contacts() {
                       <td>{c.email}</td>
                       <td>{[c.first_name, c.last_name].filter(Boolean).join(" ") || <span className="muted">–</span>}</td>
                       <td>{c.company || <span className="muted">–</span>}</td>
-                      <td><StatusBadge status={c.status} /></td>
+                      <td><StatusBadge status={c.status} />{c.bounce_type && <div className="muted small">{BOUNCE_LABEL[c.bounce_type]}</div>}</td>
                       <td className="muted">{date(c.created_at)}</td>
                     </tr>
                   ))}
@@ -395,7 +398,7 @@ function ContactModal({ contact, onClose, onChanged }: { contact: Contact; onClo
       <dl className="dl">
         <dt>Name</dt><dd>{[contact.first_name, contact.last_name].filter(Boolean).join(" ") || "–"}</dd>
         <dt>Company</dt><dd>{contact.company || "–"}</dd>
-        <dt>Status</dt><dd><StatusBadge status={contact.status} /></dd>
+        <dt>Status</dt><dd><StatusBadge status={contact.status} />{contact.bounce_type && <span className="muted small"> {BOUNCE_LABEL[contact.bounce_type]}</span>}</dd>
         {Object.entries(contact.fields ?? {}).map(([k, v]) => (
           <Fragment key={k}><dt>{`{{${k}}}`}</dt><dd>{v}</dd></Fragment>
         ))}

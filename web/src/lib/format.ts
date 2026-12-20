@@ -38,3 +38,22 @@ export function isEmail(s: string): boolean {
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+export type BounceType = "invalid" | "no_mailserver" | "mailbox" | "blocked" | "server" | "other";
+
+/** Why an email bounced (or was skipped before sending), in plain words. */
+export const BOUNCE_LABEL: Record<BounceType, string> = {
+  invalid: "Address doesn't exist",
+  no_mailserver: "Domain takes no email",
+  mailbox: "Mailbox full or inactive",
+  blocked: "Blocked (spam / policy)",
+  server: "Server problem",
+  other: "Other bounce",
+};
+
+/** Bounce filters: dead addresses vs. delivery problems. */
+export const BOUNCE_GROUPS: { key: string; label: string; types: BounceType[] }[] = [
+  { key: "dead", label: "Address doesn't exist", types: ["invalid", "no_mailserver", "mailbox"] },
+  { key: "blocked", label: "Blocked / spam", types: ["blocked"] },
+  { key: "other", label: "Server problem / other", types: ["server", "other"] },
+];

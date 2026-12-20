@@ -1,7 +1,8 @@
 // Called by pg_cron every 15 minutes. Finds replies, auto-replies and bounces to our emails.
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { suppressContact } from "../lib/deliver.ts";
-import { accessToken, getMessageMeta, listMessages, type MessageMeta, refreshSendAs } from "../lib/gmail.ts";
+import { classifyBounce } from "../lib/bounce.ts";
+import { accessToken, getMessageMeta, getMessageText, listMessages, type MessageMeta, refreshSendAs } from "../lib/gmail.ts";
 import { adminClient, errorMessage, isCronRequest, json } from "../lib/util.ts";
 
 const AUTO_SUBJECT =
@@ -25,14 +26,14 @@ function isAutoReply(m: MessageMeta): boolean {
 
 type SendRow = { id: string; contact_id: string; gmail_thread_id: string; replied_at: string | null; bounced_at: string | null };
 
-async function recordEvent(db: SupabaseClient, send: SendRow, type: string, m: MessageMeta) {
+async function recordEvent(db: SupabaseClient, send: SendRow, type: string, m: MessageMeta, extra: Record<string, unknown> = {}) {
   const { error } = await db.from("events").upsert({
     send_id: send.id,
     contact_id: send.contact_id,
     type,
     occurred_at: new Date(Number(m.internalDate)).toISOString(),
     external_id: `gmail:${m.id}`,
-    detail: { from: m.headers["from"] ?? null, subject: m.headers["subject"] ?? null, snippet: m.snippet.slice(0, 300) },
+    detail: { from: m.headers["from"] ?? null, subject: m.headers["subject"] ?? null, snippet: m.snippet.slice(0, 300), ...extra },
   }, { onConflict: "external_id", ignoreDuplicates: true });
   if (error) throw error;
 }
@@ -83,10 +84,16 @@ async function syncMailbox(db: SupabaseClient, mb: { id: string; email: string }
         }
       }
       if (target && !DELAY_SUBJECT.test(m.headers["subject"] ?? "")) {
-        await recordEvent(db, target, "bounce", m);
-        if (!target.bounced_at) await db.from("sends").update({ bounced_at: new Date().toISOString() }).eq("id", target.id);
+        const text = await getMessageText(token, m.id).catch(() => m.snippet);
+        const { type, reason } = classifyBounce(m.headers["subject"] ?? "", text || m.snippet);
+        await recordEvent(db, target, "bounce", m, { bounce_type: type, reason });
+        await db.from("sends").update({
+          ...(target.bounced_at ? {} : { bounced_at: new Date().toISOString() }),
+          bounce_type: type,
+          bounce_reason: reason,
+        }).eq("id", target.id);
         const { data: c } = await db.from("contacts").select("email").eq("id", target.contact_id).single();
-        if (c) await suppressContact(db, target.contact_id, c.email, "bounced");
+        if (c) await suppressContact(db, target.contact_id, c.email, "bounced", type);
         counts.bounces++;
       }
     } else if (send) {
@@ -111,6 +118,28 @@ async function syncMailbox(db: SupabaseClient, mb: { id: string; email: string }
   return counts;
 }
 
+/** Labels bounces recorded before bounce types existed, by re-reading the bounce message. A few per run. */
+async function backfillBounceTypes(db: SupabaseClient, mb: { id: string }) {
+  const { data: rows } = await db.from("sends").select("id, contact_id").eq("mailbox_id", mb.id)
+    .not("bounced_at", "is", null).is("bounce_type", null).limit(20);
+  if (!rows?.length) return 0;
+  const token = await accessToken(db, mb.id);
+  let n = 0;
+  for (const r of rows) {
+    const { data: ev } = await db.from("events").select("id, external_id, detail").eq("send_id", r.id).eq("type", "bounce")
+      .order("occurred_at").limit(1).maybeSingle();
+    const msgId = ev?.external_id?.startsWith("gmail:") ? ev.external_id.slice(6) : null;
+    let text = ev?.detail?.snippet ?? "";
+    if (msgId) text = await getMessageText(token, msgId).catch(() => text);
+    const { type, reason } = classifyBounce(ev?.detail?.subject ?? "", text);
+    await db.from("sends").update({ bounce_type: type, bounce_reason: reason }).eq("id", r.id);
+    await db.from("contacts").update({ bounce_type: type }).eq("id", r.contact_id);
+    if (ev) await db.from("events").update({ detail: { ...ev.detail, bounce_type: type, reason } }).eq("id", ev.id);
+    n++;
+  }
+  return n;
+}
+
 export default async function handler(req: Request): Promise<Response> {
   if (!(await isCronRequest(req))) return json({ error: "forbidden" }, 403);
   const db = adminClient();
@@ -121,7 +150,8 @@ export default async function handler(req: Request): Promise<Response> {
       const counts = await syncMailbox(db, mb);
       await db.from("mailboxes").update({ last_inbox_sync_at: new Date().toISOString() }).eq("id", mb.id);
       await refreshSendAs(db, mb.id).catch((e) => console.error(mb.email, "send-as refresh", e));
-      results.push({ mailbox: mb.email, ...counts });
+      const relabelled = await backfillBounceTypes(db, mb).catch((e) => (console.error(mb.email, "bounce backfill", e), 0));
+      results.push({ mailbox: mb.email, ...counts, relabelled });
     } catch (e) {
       console.error(mb.email, e);
       results.push({ mailbox: mb.email, error: errorMessage(e) });

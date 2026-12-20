@@ -59,6 +59,7 @@ export type Contact = {
   company: string | null;
   fields: Record<string, string>;
   status: "new" | "emailed" | "replied" | "bounced" | "unsubscribed";
+  bounce_type: import("./format").BounceType | null;
   created_at: string;
 };
 

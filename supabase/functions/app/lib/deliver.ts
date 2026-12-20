@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { accessToken, GmailAuthError, resolveFrom, SendAsError, type SendAsAlias, sendEmail } from "./gmail.ts";
+import { type BounceType, domainAcceptsMail, invalidAddressReason } from "./bounce.ts";
 import { renderEmail } from "./render.ts";
 import { errorMessage, FUNCTIONS_URL } from "./util.ts";
 
@@ -39,6 +40,17 @@ export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailb
     if (suppressed || ["bounced", "unsubscribed"].includes(contact.status)) {
       await db.from("sends").update({ status: "skipped", error: "Address is suppressed" }).eq("id", send.id);
       return { send: send.id, result: "skipped" };
+    }
+
+    // Skip addresses that can't receive email before sending, so they never count as bounces.
+    const junk = invalidAddressReason(contact.email);
+    const accepts = junk ? true : await domainAcceptsMail(contact.email.split("@")[1]);
+    if (junk || accepts === false) {
+      const type: BounceType = junk ? "invalid" : "no_mailserver";
+      const reason = junk ?? `The domain ${contact.email.split("@")[1]} doesn't exist or takes no email (checked before sending)`;
+      await db.from("sends").update({ status: "skipped", error: reason, bounce_type: type, bounce_reason: reason }).eq("id", send.id);
+      await suppressContact(db, contact.id, contact.email, "bounced", type);
+      return { send: send.id, result: "skipped", error: reason };
     }
 
     const t = campaign.templates;
@@ -98,9 +110,10 @@ export async function suppressContact(
   contactId: string,
   email: string,
   reason: "bounced" | "unsubscribed",
+  bounceType?: BounceType,
 ) {
   await db.from("suppression").upsert({ email, reason }, { onConflict: "email", ignoreDuplicates: true });
-  await db.from("contacts").update({ status: reason }).eq("id", contactId);
+  await db.from("contacts").update({ status: reason, ...(bounceType ? { bounce_type: bounceType } : {}) }).eq("id", contactId);
   await db.from("sends").update({ status: "skipped", error: reason === "bounced" ? "Address bounced" : "Unsubscribed" })
     .eq("contact_id", contactId).eq("status", "queued");
 }

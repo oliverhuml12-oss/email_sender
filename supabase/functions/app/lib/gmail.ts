@@ -185,6 +185,35 @@ export async function getMessageMeta(token: string, id: string): Promise<Message
   return { id: body.id, threadId: body.threadId, internalDate: body.internalDate, snippet: body.snippet ?? "", headers };
 }
 
+type Part = { mimeType?: string; body?: { data?: string; attachmentId?: string }; parts?: Part[] };
+
+function decodeB64url(data: string): string {
+  const bin = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
+/** Plain text of a message, including any delivery-status report (used to read bounces). Capped at 20k characters. */
+export async function getMessageText(token: string, id: string): Promise<string> {
+  const msg = await gmailFetch(token, `/messages/${id}?format=full`);
+  const out: string[] = [];
+  const walk = async (p: Part) => {
+    const type = (p.mimeType ?? "").toLowerCase();
+    const wanted = type === "text/plain" || type === "message/delivery-status" || type === "text/rfc822-headers";
+    if (wanted) {
+      let data = p.body?.data;
+      if (!data && p.body?.attachmentId) {
+        data = (await gmailFetch(token, `/messages/${id}/attachments/${p.body.attachmentId}`).catch(() => ({}))).data;
+      }
+      if (data) out.push(decodeB64url(data));
+    } else if (type === "text/html" && !out.length && p.body?.data) {
+      out.push(decodeB64url(p.body.data).replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&#39;/g, "'"));
+    }
+    for (const c of p.parts ?? []) await walk(c);
+  };
+  await walk(msg.payload ?? {});
+  return out.join("\n").slice(0, 20_000);
+}
+
 export type SendAsAlias = { email: string; name: string | null };
 
 /** Verified "Send mail as" addresses of the mailbox, other than its own address. */

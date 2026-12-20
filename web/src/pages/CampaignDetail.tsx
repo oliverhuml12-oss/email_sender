@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Empty, PageHeader, StatusBadge, useToast } from "../components/ui";
-import { DAY_NAMES, dateTime, pct, plural } from "../lib/format";
+import { BOUNCE_GROUPS, BOUNCE_LABEL, DAY_NAMES, dateTime, pct, plural, type BounceType } from "../lib/format";
 import { estimateFinish, formatDay, todayIn, type Estimate } from "../lib/estimate";
 import { supabase, type Campaign, type CampaignStats, type Mailbox, type Settings } from "../lib/supabase";
 import { CampaignForm } from "./Campaigns";
@@ -16,6 +16,8 @@ type SendRow = {
   click_count: number;
   replied_at: string | null;
   bounced_at: string | null;
+  bounce_type: BounceType | null;
+  bounce_reason: string | null;
   unsubscribed_at: string | null;
   error: string | null;
   contacts: { email: string; first_name: string | null; company: string | null } | null;
@@ -29,7 +31,7 @@ const FILTERS: { key: string; label: string }[] = [
   { key: "sent", label: "Sent" },
   { key: "replied", label: "Replied" },
   { key: "clicked", label: "Clicked" },
-  { key: "bounced", label: "Bounced" },
+  { key: "bounced", label: "Bounced / invalid" },
   { key: "failed", label: "Failed / skipped" },
 ];
 
@@ -41,6 +43,8 @@ export default function CampaignDetail() {
   const [s, setS] = useState<CampaignStats | null>(null);
   const [sends, setSends] = useState<SendRow[]>([]);
   const [filter, setFilter] = useState("");
+  const [bounceGroup, setBounceGroup] = useState("");
+  const [bounceCounts, setBounceCounts] = useState<Record<string, number>>({});
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<{ est: Estimate; remaining: number; ahead: { name: string; queued: number }[]; mailbox: Mailbox; tz: string } | null>(null);
@@ -90,15 +94,23 @@ export default function CampaignDetail() {
     setC(cr.data as C);
     setS(sr.data as CampaignStats);
     if (cr.data) loadEstimate(cr.data as C, sr.data as CampaignStats);
-    let q = supabase.from("sends").select("id, status, sent_at, opened_at, open_count, clicked_at, click_count, replied_at, bounced_at, unsubscribed_at, error, contacts(email, first_name, company)").eq("campaign_id", id!);
+    let q = supabase.from("sends").select("id, status, sent_at, opened_at, open_count, clicked_at, click_count, replied_at, bounced_at, bounce_type, bounce_reason, unsubscribed_at, error, contacts(email, first_name, company)").eq("campaign_id", id!);
     if (filter === "queued" || filter === "sent") q = q.eq("status", filter);
     if (filter === "replied") q = q.not("replied_at", "is", null);
     if (filter === "clicked") q = q.not("clicked_at", "is", null);
-    if (filter === "bounced") q = q.not("bounced_at", "is", null);
+    if (filter === "bounced") {
+      // Real bounces, plus addresses skipped before sending because they can't receive email.
+      const group = BOUNCE_GROUPS.find((g) => g.key === bounceGroup);
+      q = group ? q.in("bounce_type", group.types) : q.or("bounced_at.not.is.null,bounce_type.not.is.null");
+    }
     if (filter === "failed") q = q.in("status", ["failed", "skipped"]);
     const { data } = await q.order("sent_at", { ascending: false, nullsFirst: false }).order("queued_at").limit(500);
     setSends((data ?? []) as unknown as SendRow[]);
-  }, [id, filter, loadEstimate]);
+    const { data: bt } = await supabase.from("sends").select("bounce_type").eq("campaign_id", id!).not("bounce_type", "is", null);
+    const counts: Record<string, number> = {};
+    for (const r of bt ?? []) for (const g of BOUNCE_GROUPS) if (g.types.includes(r.bounce_type)) counts[g.key] = (counts[g.key] ?? 0) + 1;
+    setBounceCounts(counts);
+  }, [id, filter, bounceGroup, loadEstimate]);
 
   useEffect(() => {
     load();
@@ -164,7 +176,7 @@ export default function CampaignDetail() {
         <section className="kpis">
           <div className="kpi"><div className="kpi-label">Sent</div><div className="kpi-value">{s.sent}</div><div className="kpi-sub">{s.queued} queued</div></div>
           <div className="kpi kpi-strong"><div className="kpi-label">Reply rate</div><div className="kpi-value">{pct(s.replies, s.sent)}</div><div className="kpi-sub">{plural(s.replies, "reply", "replies")}</div></div>
-          <div className={`kpi ${s.sent >= 20 && s.bounces / s.sent >= 0.02 ? "kpi-warn" : ""}`}><div className="kpi-label">Bounce rate</div><div className="kpi-value">{pct(s.bounces, s.sent)}</div><div className="kpi-sub">{plural(s.bounces, "bounce", "bounces")}</div></div>
+          <div className={`kpi ${s.sent >= 20 && s.bounces / s.sent >= 0.02 ? "kpi-warn" : ""}`}><div className="kpi-label">Bounce rate</div><div className="kpi-value">{pct(s.bounces, s.sent)}</div><div className="kpi-sub">{plural(s.bounces, "bounce", "bounces")}{(bounceCounts.dead || bounceCounts.blocked) ? ` · ${bounceCounts.dead ?? 0} dead, ${bounceCounts.blocked ?? 0} blocked` : ""}</div></div>
           <div className="kpi"><div className="kpi-label">Click rate</div><div className="kpi-value">{c.track_clicks ? pct(s.clicks, s.sent) : "–"}</div><div className="kpi-sub">{c.track_clicks ? `${s.clicks} clicked` : "tracking off"}</div></div>
           <div className="kpi"><div className="kpi-label">Open rate</div><div className="kpi-value">{c.track_opens ? pct(s.opens, s.sent) : "–"}</div><div className="kpi-sub">{c.track_opens ? "rough estimate" : "tracking off"}</div></div>
           <div className="kpi"><div className="kpi-label">Unsubscribed</div><div className="kpi-value">{s.unsubscribes}</div><div className="kpi-sub">{s.failed + s.skipped} failed / skipped</div></div>
@@ -174,8 +186,18 @@ export default function CampaignDetail() {
       <section className="card">
         <div className="toolbar">
           <div className="segmented">
-            {FILTERS.map((f) => <button key={f.key} className={filter === f.key ? "on" : ""} onClick={() => setFilter(f.key)}>{f.label}</button>)}
+            {FILTERS.map((f) => <button key={f.key} className={filter === f.key ? "on" : ""} onClick={() => { setFilter(f.key); setBounceGroup(""); }}>{f.label}</button>)}
           </div>
+          {filter === "bounced" && (
+            <div className="row gap-s wrap">
+              <button className={`chip ${bounceGroup === "" ? "chip-on" : ""}`} onClick={() => setBounceGroup("")}>All</button>
+              {BOUNCE_GROUPS.map((g) => (
+                <button key={g.key} className={`chip ${bounceGroup === g.key ? "chip-on" : ""}`} onClick={() => setBounceGroup(g.key)}>
+                  {g.label} ({bounceCounts[g.key] ?? 0})
+                </button>
+              ))}
+            </div>
+          )}
           {s && s.failed > 0 && <button className="btn" onClick={retryFailed}>Retry {s.failed} failed</button>}
         </div>
         {sends.length === 0 ? (
@@ -189,7 +211,8 @@ export default function CampaignDetail() {
                   <td>{r.contacts?.email}<div className="muted small">{[r.contacts?.first_name, r.contacts?.company].filter(Boolean).join(" · ")}</div></td>
                   <td>
                     <StatusBadge status={r.bounced_at ? "bounced" : r.unsubscribed_at ? "unsubscribed" : r.replied_at ? "replied" : r.status} />
-                    {r.error && <div className="error small clamp-1" title={r.error}>{r.error}</div>}
+                    {r.bounce_type && <div className="small"><b>{BOUNCE_LABEL[r.bounce_type]}</b>{!r.bounced_at && " · not sent"}</div>}
+                    {(r.bounce_reason || r.error) && <div className="error small clamp-1" title={r.bounce_reason ?? r.error ?? ""}>{r.bounce_reason ?? r.error}</div>}
                   </td>
                   <td className="muted">{dateTime(r.sent_at)}</td>
                   <td className="muted">{r.clicked_at ? `${dateTime(r.clicked_at)}${r.click_count > 1 ? ` (${r.click_count}×)` : ""}` : "–"}</td>

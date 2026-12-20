@@ -275,6 +275,13 @@ details summary { cursor: pointer; color: var(--ink-2); margin-bottom: 10px; fon
 .editor-actions .btn { padding: 0 13px; }
 .editor-actions .btn-danger-ghost { margin-right: auto; padding: 0 8px; }
 .var-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -6px 0 16px; }
+.variant-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 6px; }
+.variant-count { display: inline-flex; align-items: center; gap: 8px; }
+.variant-count input { width: 64px; }
+.variant-note { margin: 0 0 14px; }
+.btn-s { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.variant-table td:first-child, .variant-table th:first-child { width: 1%; white-space: nowrap; }
+.variant-best { color: var(--good); font-weight: 650; }
 .preview { position: sticky; top: 20px; }
 .preview-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .inbox-line { padding: 10px 14px; background: var(--canvas); border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; }

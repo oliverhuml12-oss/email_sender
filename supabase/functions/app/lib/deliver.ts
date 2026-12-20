@@ -53,7 +53,7 @@ export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailb
       return { send: send.id, result: "skipped", error: reason };
     }
 
-    const t = campaign.templates;
+    const { index: variant, version: t } = await pickVariant(db, send.campaign_id, campaign.templates);
     const links = unsubscribeLinks(settings, send.id);
     const rendered = renderEmail(
       { subject: t.subject, html: t.html, text_body: t.text_body, footer_html: settings.footer_html, footer_text: settings.footer_text },
@@ -80,6 +80,7 @@ export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailb
       status: "sent",
       sent_at: new Date().toISOString(),
       subject: rendered.subject,
+      variant,
       links: rendered.links,
       gmail_message_id: sent.id,
       gmail_thread_id: sent.threadId,
@@ -102,6 +103,33 @@ export async function deliverSend(db: SupabaseClient, send: Send, mailbox: Mailb
     await db.from("sends").update({ status: "failed", error: errorMessage(e).slice(0, 500) }).eq("id", send.id);
     return { send: send.id, result: "failed", error: errorMessage(e) };
   }
+}
+
+type Version = { subject: string; html: string; text_body: string | null };
+type TemplateRow = Version & { variants?: Partial<Version>[] | null };
+
+/**
+ * A/B testing: choose which version of the template this email goes out as.
+ * Random among the versions sent least so far in this campaign, so the split stays even.
+ */
+export async function pickVariant(db: SupabaseClient, campaignId: string, t: TemplateRow) {
+  const versions: Version[] = [
+    { subject: t.subject, html: t.html, text_body: t.text_body },
+    ...(Array.isArray(t.variants) ? t.variants : [])
+      .filter((v) => v && typeof v.subject === "string" && v.subject.trim())
+      .map((v) => ({ subject: v.subject!, html: v.html ?? "", text_body: v.text_body ?? null })),
+  ];
+  if (versions.length === 1) return { index: 0, version: versions[0] };
+
+  const counts = await Promise.all(versions.map(async (_v, i) => {
+    const { count } = await db.from("sends").select("id", { count: "exact", head: true })
+      .eq("campaign_id", campaignId).eq("status", "sent").eq("variant", i);
+    return count ?? 0;
+  }));
+  const min = Math.min(...counts);
+  const least = counts.flatMap((n, i) => (n === min ? [i] : []));
+  const index = least[Math.floor(Math.random() * least.length)];
+  return { index, version: versions[index] };
 }
 
 /** Stop emailing an address everywhere (bounce or unsubscribe). */

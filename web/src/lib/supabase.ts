@@ -71,9 +71,18 @@ export type Template = {
   subject: string;
   html: string;
   text_body: string | null;
+  /** A/B variants B, C, … (the template's own subject/html/text_body is variant A). */
+  variants: TemplateVersion[];
   created_at: string;
   updated_at: string;
 };
+
+export type TemplateVersion = { subject: string; html: string; text_body: string | null };
+
+/** Variant letter for an index: 0 → A, 1 → B, … */
+export const variantLetter = (i: number) => String.fromCharCode(65 + i);
+
+export type VariantStats = { campaign_id: string; variant: number; sent: number; replies: number; bounces: number; opens: number; clicks: number; unsubscribes: number };
 
 export type Campaign = {
   id: string;

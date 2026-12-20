@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { Empty, PageHeader, StatusBadge, useToast } from "../components/ui";
 import { BOUNCE_GROUPS, BOUNCE_LABEL, DAY_NAMES, dateTime, pct, plural, type BounceType } from "../lib/format";
 import { estimateFinish, formatDay, todayIn, type Estimate } from "../lib/estimate";
-import { supabase, type Campaign, type CampaignStats, type Mailbox, type Settings } from "../lib/supabase";
+import { supabase, variantLetter, type Campaign, type CampaignStats, type Mailbox, type Settings, type VariantStats } from "../lib/supabase";
 import { CampaignForm } from "./Campaigns";
 
 type SendRow = {
@@ -20,10 +20,12 @@ type SendRow = {
   bounce_reason: string | null;
   unsubscribed_at: string | null;
   error: string | null;
+  variant: number | null;
+  subject: string | null;
   contacts: { email: string; first_name: string | null; company: string | null } | null;
 };
 
-type C = Campaign & { lists: { name: string } | null; templates: { name: string; subject: string } | null; mailboxes: { email: string; status: string } | null };
+type C = Campaign & { lists: { name: string } | null; templates: { name: string; subject: string; variants: { subject: string }[] | null } | null; mailboxes: { email: string; status: string } | null };
 
 const FILTERS: { key: string; label: string }[] = [
   { key: "", label: "All" },
@@ -41,6 +43,7 @@ export default function CampaignDetail() {
   const toast = useToast();
   const [c, setC] = useState<C | null>(null);
   const [s, setS] = useState<CampaignStats | null>(null);
+  const [vs, setVs] = useState<VariantStats[]>([]);
   const [sends, setSends] = useState<SendRow[]>([]);
   const [filter, setFilter] = useState("");
   const [bounceGroup, setBounceGroup] = useState("");
@@ -87,14 +90,16 @@ export default function CampaignDetail() {
   }, []);
 
   const load = useCallback(async () => {
-    const [cr, sr] = await Promise.all([
-      supabase.from("campaigns").select("*, lists(name), templates(name, subject), mailboxes(email, status)").eq("id", id!).single(),
+    const [cr, sr, vr] = await Promise.all([
+      supabase.from("campaigns").select("*, lists(name), templates(name, subject, variants), mailboxes(email, status)").eq("id", id!).single(),
       supabase.from("campaign_stats").select("*").eq("campaign_id", id!).single(),
+      supabase.from("campaign_variant_stats").select("*").eq("campaign_id", id!).order("variant"),
     ]);
     setC(cr.data as C);
     setS(sr.data as CampaignStats);
+    setVs((vr.data ?? []) as VariantStats[]);
     if (cr.data) loadEstimate(cr.data as C, sr.data as CampaignStats);
-    let q = supabase.from("sends").select("id, status, sent_at, opened_at, open_count, clicked_at, click_count, replied_at, bounced_at, bounce_type, bounce_reason, unsubscribed_at, error, contacts(email, first_name, company)").eq("campaign_id", id!);
+    let q = supabase.from("sends").select("id, status, sent_at, opened_at, open_count, clicked_at, click_count, replied_at, bounced_at, bounce_type, bounce_reason, unsubscribed_at, error, variant, subject, contacts(email, first_name, company)").eq("campaign_id", id!);
     if (filter === "queued" || filter === "sent") q = q.eq("status", filter);
     if (filter === "replied") q = q.not("replied_at", "is", null);
     if (filter === "clicked") q = q.not("clicked_at", "is", null);
@@ -146,6 +151,7 @@ export default function CampaignDetail() {
   }
 
   if (!c) return <div className="boot">Loading…</div>;
+  const showVariant = (c.templates?.variants?.length ?? 0) > 0 || vs.length > 1;
   const days = c.send_days.map((d) => DAY_NAMES[d - 1]).join(", ");
 
   return (
@@ -183,6 +189,12 @@ export default function CampaignDetail() {
         </section>
       )}
 
+      {(() => {
+        const versions = [c.templates?.subject ?? "", ...((c.templates?.variants ?? []).map((v) => v.subject))];
+        if (versions.length < 2 && vs.length < 2) return null;
+        return <VariantPanel versions={versions} stats={vs} trackClicks={c.track_clicks} trackOpens={c.track_opens} />;
+      })()}
+
       <section className="card">
         <div className="toolbar">
           <div className="segmented">
@@ -204,11 +216,12 @@ export default function CampaignDetail() {
           <Empty title={c.status === "draft" ? "Not started" : "Nothing here"}>{c.status === "draft" && "Press “Start sending” to queue every contact in the list."}</Empty>
         ) : (
           <table className="table">
-            <thead><tr><th>Contact</th><th>Status</th><th>Sent</th><th>Clicked</th><th>Opened</th><th>Replied</th></tr></thead>
+            <thead><tr><th>Contact</th>{showVariant && <th>Variant</th>}<th>Status</th><th>Sent</th><th>Clicked</th><th>Opened</th><th>Replied</th></tr></thead>
             <tbody>
               {sends.map((r) => (
                 <tr key={r.id}>
                   <td>{r.contacts?.email}<div className="muted small">{[r.contacts?.first_name, r.contacts?.company].filter(Boolean).join(" · ")}</div></td>
+                  {showVariant && <td title={r.subject ?? ""}>{r.variant === null ? "–" : variantLetter(r.variant)}</td>}
                   <td>
                     <StatusBadge status={r.bounced_at ? "bounced" : r.unsubscribed_at ? "unsubscribed" : r.replied_at ? "replied" : r.status} />
                     {r.bounce_type && <div className="small"><b>{BOUNCE_LABEL[r.bounce_type]}</b>{!r.bounced_at && " · not sent"}</div>}
@@ -279,6 +292,41 @@ function EstimatePanel({ plan, campaign }: { plan: { est: Estimate; remaining: n
           {" "}Assumes no slowdowns from the daily health check.
         </p>
       </div>
+    </section>
+  );
+}
+
+/** A/B test results: one row per variant, best reply rate highlighted once there's enough data. */
+function VariantPanel({ versions, stats, trackClicks, trackOpens }: { versions: string[]; stats: VariantStats[]; trackClicks: boolean; trackOpens: boolean }) {
+  const n = Math.max(versions.length, ...stats.map((r) => r.variant + 1));
+  const rows = Array.from({ length: n }, (_v, i) => {
+    const r = stats.find((x) => x.variant === i);
+    return { i, subject: versions[i], sent: Number(r?.sent ?? 0), replies: Number(r?.replies ?? 0), bounces: Number(r?.bounces ?? 0), clicks: Number(r?.clicks ?? 0), opens: Number(r?.opens ?? 0), unsubscribes: Number(r?.unsubscribes ?? 0) };
+  });
+  const enough = rows.every((r) => r.sent >= 30);
+  const rate = (r: { replies: number; sent: number }) => (r.sent ? r.replies / r.sent : 0);
+  const best = enough ? rows.reduce((a, b) => (rate(b) > rate(a) ? b : a)).i : -1;
+  const bestUnique = best >= 0 && rows.filter((r) => rate(r) === rate(rows[best])).length === 1;
+  return (
+    <section className="card">
+      <div className="toolbar"><b>A/B test</b><span className="muted small">{enough ? "Reply rate is the number to judge by." : "Too early to call: wait for about 30 sends per variant."}</span></div>
+      <table className="table variant-table">
+        <thead><tr><th>Variant</th><th>Subject</th><th>Sent</th><th>Reply rate</th><th>Click rate</th><th>Open rate</th><th>Bounces</th><th>Unsubscribed</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.i}>
+              <td><b>{variantLetter(r.i)}</b></td>
+              <td className="muted">{r.subject ?? <i>(removed from the template)</i>}</td>
+              <td>{r.sent}</td>
+              <td className={bestUnique && r.i === best ? "variant-best" : ""}>{pct(r.replies, r.sent)} <span className="muted small">({r.replies})</span></td>
+              <td>{trackClicks ? pct(r.clicks, r.sent) : "–"}</td>
+              <td>{trackOpens ? pct(r.opens, r.sent) : "–"}</td>
+              <td>{r.bounces}</td>
+              <td>{r.unsubscribes}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

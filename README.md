@@ -88,6 +88,7 @@ Template variables: `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{email}}
 
 ## Good to know
 
+- **A/B testing:** in a template, set **A/B variants** to 2 or more and write each version (its own subject and body). Every contact gets one variant, picked at random among the ones sent least so far, so the split stays even. The campaign page shows sent, reply, click and bounce numbers per variant; judge by reply rate once each variant has about 30 sends.
 - **Warm-up:** a new mailbox starts at 10/day, then 20, 30, 40, and up to 50/day from week 5. Change the ramp in Settings, or set a manual limit per mailbox.
 - **Open tracking** is off by default. It is inaccurate (Apple Mail pre-loads images) and a tracking pixel slightly hurts deliverability. Click tracking is on.
 - **Free tier pause:** Supabase pauses free projects after 7 days without activity. The scheduled jobs should count as activity, but check the dashboard in the first weeks. If it ever pauses, restore it in the Supabase dashboard, or move to Pro ($25/month) to remove the risk.

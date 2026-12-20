@@ -6,7 +6,7 @@ const BY_KEYWORD: [BounceType, RegExp][] = [
   ["invalid", /user unknown|unknown user|no such user|user not found|recipient not found|unknown recipient|invalid recipient|recipient address rejected: (user unknown|unknown|undeliverable|does not exist)|address not found|couldn'?t be found|does ?n[o']t exist|not exist|nonexistent|non-existent|no mailbox here|mailbox (not found|unavailable|does not exist)|invalid (mailbox|address)|account (does not exist|not found)|neexistuje|nezn[áa]m[ýáa] (adres|u[žz]ivatel|p[řr][íi]jemce)/i],
   ["no_mailserver", /domain (not found|does not exist|name not found)|host (or domain name )?not found|no mx|unrouteable|dns (error|lookup|failure)|nxdomain|name or service not known|no such domain/i],
   ["mailbox", /mailbox (is )?full|over ?quota|quota exceeded|exceeded .*quota|insufficient (storage|space)|(account|mailbox|user) (is )?(disabled|inactive|suspended|deactivated|blocked by the owner)|no longer (active|in use|available)|schr[áa]nka je pln[áa]/i],
-  ["blocked", /spam|blocked|block ?list|black ?list|blacklist|spamhaus|barracuda|policy|reputation|(not|n'?t) (set up|authorized|allowed|permitted) to (receive|send)|access denied|relay(ing)? denied|message rejected|rejected (for|due|by|because)|dmarc|unauthenticated|content (rejected|filter)|refused/i],
+  ["blocked", /spam|blocked|block ?list|black ?list|blacklist|spamhaus|barracuda|policy|reputation|(not|n'?t) (set up|authorized|allowed|permitted) to (receive|send)|access denied|message rejected|rejected (for|due|by|because)|dmarc|unauthenticated|content (rejected|filter)|refused/i],
   ["server", /misconfigured|timed? ?out|connection (refused|reset|lost|closed)|temporar|try again later|too many|loop|remote server|server (error|problem|failure)|unavailable/i],
 ];
 
@@ -22,10 +22,14 @@ function byStatusCode(code: string): BounceType | null {
 /** Classifies a bounce from its subject and full text (including the delivery-status part). */
 export function classifyBounce(subject: string, text: string): { type: BounceType; reason: string } {
   const all = `${subject}\n${text}`;
-  const status = all.match(/^\s*Status:\s*([245]\.\d{1,3}\.\d{1,3})/im)?.[1]
-    ?? all.match(/\b5\d\d[ -]#?(5\.\d{1,3}\.\d{1,3})\b/)?.[1];
   const diag = all.match(/^\s*Diagnostic-Code:\s*(?:smtp;\s*)?(.+(?:\n[ \t]+.+)*)/im)?.[1]?.replace(/\s+/g, " ").trim();
-  let type = status ? byStatusCode(status) : null;
+  // The receiving server's own code ("550 5.7.1 ...") is more specific than the report's Status line, so it wins.
+  const status = (diag ?? "").match(/\b([245]\.\d{1,3}\.\d{1,3})\b/)?.[1]
+    ?? all.match(/\b5\d\d[ -]#?(5\.\d{1,3}\.\d{1,3})\b/)?.[1]
+    ?? all.match(/^\s*Status:\s*([245]\.\d{1,3}\.\d{1,3})/im)?.[1];
+  // "Relay denied" for its own domain means the recipient's mail server is misconfigured.
+  let type: BounceType | null = /relay(ing)? (denied|not permitted|access denied)|(don'?t|do not|not) relay/i.test(diag ?? all) ? "server" : null;
+  if (!type && status) type = byStatusCode(status);
   if (!type) {
     // Keywords: check the server's own message first, then the whole text.
     for (const hay of [diag ?? "", all]) {
